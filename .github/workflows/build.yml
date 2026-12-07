@@ -120,6 +120,7 @@ jobs:
           import org.json.*;
           public class PollService extends Service {
             static volatile boolean alive = false;
+            String lastStatus = "Работает в фоне";
             PowerManager.WakeLock wl;
             @Override public IBinder onBind(Intent i) { return null; }
             Notification.Builder nb(String ch) {
@@ -129,22 +130,22 @@ jobs:
               return PendingIntent.getActivity(this, 0, getPackageManager().getLaunchIntentForPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE);
             }
             Notification svc(String t) {
-              return nb("fp_svc").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("FunPay").setContentText(t).setOngoing(true).setContentIntent(open()).build();
+              return nb("fp_bg").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("FunPay").setContentText(t).setOngoing(true).setVisibility(Notification.VISIBILITY_SECRET).setPriority(Notification.PRIORITY_MIN).setContentIntent(open()).build();
             }
             void status(String t) {
-              ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, svc(t));
+              if (t.equals(lastStatus)) return; lastStatus = t; ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, svc(t));
             }
             void channels() {
               if (Build.VERSION.SDK_INT < 26) return;
               NotificationManager m = getSystemService(NotificationManager.class);
-              m.createNotificationChannel(new NotificationChannel("fp_svc", "Работа в фоне", NotificationManager.IMPORTANCE_LOW));
-              NotificationChannel c = new NotificationChannel("fp_msgs", "Новые сообщения", NotificationManager.IMPORTANCE_HIGH);
+              m.deleteNotificationChannel("fp_svc"); m.deleteNotificationChannel("fp_msgs"); NotificationChannel s = new NotificationChannel("fp_bg", "Работа в фоне", NotificationManager.IMPORTANCE_MIN); s.setLockscreenVisibility(Notification.VISIBILITY_SECRET); s.setShowBadge(false); m.createNotificationChannel(s);
+              NotificationChannel c = new NotificationChannel("fp_msg2", "Новые сообщения", NotificationManager.IMPORTANCE_HIGH);
               c.enableVibration(true);
               m.createNotificationChannel(c);
             }
             @Override public int onStartCommand(Intent i, int f, int id) {
               channels();
-              Notification n = svc("Слежу за сообщениями FunPay");
+              Notification n = svc("Работает в фоне");
               if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE); else startForeground(1, n);
               if (!alive) {
                 alive = true;
@@ -172,8 +173,8 @@ jobs:
             void loop() {
               SharedPreferences p = getSharedPreferences("fp", 0);
               while (p.getBoolean("run", false)) {
-                try { poll(p); } catch (Exception e) { status("Нет связи, повторю позже"); }
-                try { Thread.sleep(Math.max(15, p.getInt("every", 30)) * 1000L); } catch (Exception e) { break; }
+                boolean ok; try { poll(p); ok = true; } catch (Exception e) { ok = false; status("Ошибка: " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : " " + e.getMessage())); }
+                try { Thread.sleep((ok ? Math.max(15, p.getInt("every", 30)) : 15) * 1000L); } catch (Exception e) { break; }
               }
               alive = false;
               stopSelf();
@@ -194,7 +195,7 @@ jobs:
               c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
               c.setConnectTimeout(15000);
               c.setReadTimeout(20000);
-              BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+              int code = c.getResponseCode(); if (code != 200) throw new IOException("HTTP " + code); BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
               StringBuilder sb = new StringBuilder();
               String l;
               while ((l = r.readLine()) != null) sb.append(l).append('\n');
@@ -221,11 +222,11 @@ jobs:
               }
               if (n == 0) { status("Не вошли: проверь golden_key"); return; }
               e.putBoolean("seeded", true).apply();
-              status("Слежу за сообщениями FunPay");
+              status("Работает в фоне");
             }
             void notifyMsg(String t) {
-              Notification.Builder b = nb("fp_msgs").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("НОВОЕ СООБЩЕНИЕ")
-                .setContentText(t).setStyle(new Notification.BigTextStyle().bigText(t)).setAutoCancel(true).setContentIntent(open());
+              Notification.Builder b = nb("fp_msg2").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("НОВОЕ СООБЩЕНИЕ")
+                .setContentText(t).setStyle(new Notification.BigTextStyle().bigText(t)).setAutoCancel(true).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open());
               if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL);
               ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify((int) (System.currentTimeMillis() / 1000), b.build());
             }
